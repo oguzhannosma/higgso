@@ -410,6 +410,7 @@ SYSTEM_PLUGINS = [
     "plugin_manager",
     "guides",
     "about",
+    "studio",
 ]
 BUNDLED_PLUGINS = {
     "downloads",

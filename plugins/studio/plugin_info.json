@@ -1,0 +1,14 @@
+{
+  "name": "Studio",
+  "author": "higgso",
+  "version": "0.1.0",
+  "description": "A creator-style front end for WanGP: pick a model, write a prompt, generate. Uses WanGP's own queue, models and downloads.",
+  "type": "app",
+  "date": "",
+  "wan2gp_version": "",
+  "info_card": {
+    "tagline": "Model, Prompt, Generate",
+    "description": "Video, image and audio generation in one focused page, with a model browser and a history grid.",
+    "details": "Uses WanGP (deepbeepmeep/WanGP) for all generation"
+  }
+}

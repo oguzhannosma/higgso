@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="./" title="Studio">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 4v16M19 4v16M5 12h14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+  </a>
+  <nav class="tabs" id="tabs">
+    <button data-mode="video">Video</button>
+    <button data-mode="image">Image</button>
+    <button data-mode="audio">Audio</button>
+    <button data-mode="lipsync">Lip Sync</button>
+    <button data-mode="upscale">Upscale</button>
+  </nav>
+  <span class="grow"></span>
+  <span class="pill ghost" id="gpu" hidden></span>
+  <button class="pill" id="mcpButton"><i class="dot" id="mcpDot"></i>MCP</button>
+  <a class="pill ghost" href="../" target="_top">Classic UI</a>
+</header>
+
+<main id="main">
+  <aside class="panel" id="panel"></aside>
+  <section class="feed">
+    <div class="feedbar">
+      <span class="chip on">History</span>
+      <span class="grow"></span>
+      <span class="muted" id="queueInfo"></span>
+    </div>
+    <div id="active" class="grid"></div>
+    <div id="history"></div>
+  </section>
+  <div class="dock" id="dock"></div>
+</main>
+
+<div class="overlay" id="overlay" hidden></div>
+<div class="menu" id="menu" hidden></div>
+<div class="toast" id="toast" hidden></div>
+<input type="file" id="file" hidden>
+<script src="assets/app.js"></script>
+</body>
+</html>

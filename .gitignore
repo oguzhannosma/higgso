@@ -68,3 +68,4 @@ postprocessing/seedvc/
 !.github/
 !.github/workflows/
 !.github/workflows/manager-catalog.yml
+studio_data/
