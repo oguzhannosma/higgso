@@ -37,6 +37,8 @@ LAUNCH = '''#@title 2. Start WanGP + Studio + MCP
 import json, os, re, secrets, subprocess, threading
 PROTECT_WITH_PASSWORD = True  #@param {type:"boolean"}
 MODELS_ON_DRIVE = False  #@param {type:"boolean"}
+CU_PER_HOUR = 0  #@param {type:"number"}
+# ^ compute units this runtime uses per hour (Colab: Resources panel), so Studio can show what each result cost; 0 hides it
 EXTRA_ARGS = "--attention sdpa"  #@param {type:"string"}
 %cd /content/higgso
 if not os.path.isfile("/content/cloudflared"):
@@ -60,7 +62,7 @@ def tunnel(port):
     raise RuntimeError(f"No tunnel for port {port}")
 
 ui, mcp = tunnel(7860), tunnel(8000)
-os.environ.update(MPLBACKEND="Agg", PYTHONUNBUFFERED="1", GRADIO_ANALYTICS_ENABLED="False", TOKENIZERS_PARALLELISM="false", STUDIO_MCP_URL=f"{mcp}/mcp")
+os.environ.update(MPLBACKEND="Agg", PYTHONUNBUFFERED="1", GRADIO_ANALYTICS_ENABLED="False", TOKENIZERS_PARALLELISM="false", STUDIO_MCP_URL=f"{mcp}/mcp", STUDIO_CU_PER_HOUR=str(CU_PER_HOUR))
 print("=" * 70)
 print("Studio      :", f"{ui}/studio/")
 print("Classic UI  :", ui)
