@@ -18,7 +18,7 @@ const blankForm = () => ({ prompt: "", resolution: null, duration: null, count: 
 
 const S = {
   mode: store.get("mode", "video"), models: [], picked: store.get("picked", {}), detail: null, info: {},
-  forms: { video: blankForm(), image: blankForm(), audio: blankForm(), lipsync: blankForm() }, showAll: store.get("showAll", false),
+  forms: { video: blankForm(), image: blankForm(), audio: blankForm(), lipsync: blankForm() }, showAll: store.get("showAll", false), auto: store.get("auto1080", false), rate: store.get("rate", null),
   up: { source: null, list: [], process: null, multiplier: null }, jobs: [], history: [], historyKey: "", busy: false,
 };
 const form = () => S.forms[S.mode];
@@ -124,12 +124,13 @@ function drawControls() {
   const status = model ? `<span class="badge ${model.availability}">${availabilityLabel[model.availability] || model.availability}</span>` : "";
   const generate = `<button class="generate" data-act="generate" ${!model || S.busy ? "disabled" : ""}>Generate</button>`;
   const count = `<span class="mini"><button data-act="count" data-step="-1">−</button>${f.count}<button data-act="count" data-step="1">+</button></span>`;
+  const auto = S.mode === "audio" ? "" : `<button data-act="auto" class="${S.auto ? "on" : ""}" title="Upscale every result to 1080p with the best upscaler available">${S.auto ? "✓ " : ""}1080p upscale</button>`;
   const size = ready && f.resolution ? `<button data-act="menu" data-menu="aspect">${ratioOf(f.resolution)}</button><button data-act="menu" data-menu="quality">${qualityOf(f.resolution)}</button>` : "";
   if (S.mode === "image") {
     $("#panel").innerHTML = "";
     $("#dock").innerHTML = `<div class="left">${slotsHtml()}
         <textarea class="prompt" id="prompt" placeholder="${inputs.refs ? "Describe the image, or the edit to make to your reference" : "Describe the image you want to create"}">${esc(f.prompt)}</textarea>
-        <div class="chips"><button data-act="models" class="wide" title="${esc(model?.name || "")}">${esc(model?.name || "Choose a model")}</button>${size}${count}<button data-act="advanced" title="Advanced">⚙</button></div></div>${generate}`;
+        <div class="chips"><button data-act="models" class="wide" title="${esc(model?.name || "")}">${esc(model?.name || "Choose a model")}</button>${size}${count}${auto}<button data-act="advanced" title="Advanced">⚙</button></div></div>${generate}`;
     return;
   }
   $("#dock").innerHTML = "";
@@ -140,7 +141,7 @@ function drawControls() {
     </button>
     ${slotsHtml()}
     <div class="box"><textarea class="prompt" id="prompt" placeholder="${S.mode === "audio" ? "Describe the sound, music or speech" : S.mode === "lipsync" ? "Describe the person and how they speak" : "Describe the video: subject, action, camera, light"}">${esc(f.prompt)}</textarea></div>
-    <div class="chips">${ready && isVideo() ? `<button data-act="menu" data-menu="duration">${f.duration}s</button>${size}` : ""}${count}<button data-act="advanced" title="Advanced">⚙</button></div>
+    <div class="chips">${ready && isVideo() ? `<button data-act="menu" data-menu="duration">${f.duration}s</button>${size}` : ""}${count}${auto}<button data-act="advanced" title="Advanced">⚙</button></div>
     ${generate}`;
 }
 
@@ -310,6 +311,19 @@ function openViewer(item, index) {
 }
 
 /* ---------- feed ---------- */
+const rate = () => S.rate ?? S.info.cu_per_hour ?? 0;  // compute units per hour of this runtime
+const seconds = (item) => Math.max(0, (item.finished || Date.now() / 1000) - (item.started || item.created));
+function spent(total) {
+  const minutes = total / 60, units = (minutes * rate()) / 60;
+  return `${minutes < 10 ? minutes.toFixed(1) : Math.round(minutes)} min${rate() ? ` · ${units < 10 ? units.toFixed(2) : units.toFixed(1)} CU` : ""}`;
+}
+function openRate() {
+  openSheet(`<div class="sheet narrow"><header><h2>Compute units</h2><span class="grow"></span><button class="close" data-act="close">×</button></header><div class="body">
+    <p>Cost is the time a job ran on the GPU multiplied by what this runtime uses per hour. Colab shows the rate under Resources; \`colab usage\` prints it too.</p>
+    <label class="f">Compute units per hour (0 hides the cost)</label><input class="f" id="rateValue" type="number" min="0" step="0.01" value="${esc(rate())}">
+    <p style="margin-top:14px"><button class="btn" id="rateSave">Apply</button></p></div></div>`);
+  $("#rateSave").onclick = () => { S.rate = Math.max(0, +$("#rateValue").value || 0); store.set("rate", S.rate); S.historyKey = ""; closeSheet(); renderFeed(); };
+}
 const modelName = (type) => S.models.find((m) => m.model_type === type)?.name || type;
 function dayLabel(seconds) {
   const date = new Date(seconds * 1000), today = new Date(), start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -321,12 +335,12 @@ function jobCard(job) {
   return `<div class="cardm job ${failed ? "error" : ""}">${job.preview_rev ? `<img class="media" src="api/jobs/${job.id}/preview?r=${job.preview_rev}" alt="">` : ""}
     <div class="info">${failed ? `<div class="pct">${job.status === "cancelled" ? "Cancelled" : "Failed"}</div><div class="small">${esc(job.error)}</div><button class="cancel" data-act="dismiss" data-id="${job.id}">Dismiss</button>`
       : `<div class="pct">${waiting ? "" : job.progress + "%"}</div><div class="bar ${waiting ? "wait" : ""}"><i style="width:${job.progress}%"></i></div>
-         <div class="small">${esc(job.status_text)}</div><div class="small muted">${esc(modelName(job.model_type))}</div><button class="cancel" data-act="cancel" data-id="${job.id}">Cancel</button>`}</div></div>`;
+         <div class="small">${esc(job.status_text)}</div><div class="small muted">${esc(modelName(job.model_type))}${job.started ? ` · ${spent(seconds(job))}` : ""}</div><button class="cancel" data-act="cancel" data-id="${job.id}">Cancel</button>`}</div></div>`;
 }
 function historyCards(item) {
   return item.files.map((file, index) => {
-    const meta = `<div class="meta"><b>${esc(modelName(item.model_type))}</b><span>${esc(item.prompt)}</span></div>`;
-    const acts = `<div class="acts">${file.kind !== "audio" ? `<button data-act="upscale" data-id="${item.id}" data-index="${index}" title="Upscale">⇧</button>` : ""}${item.mode !== "upscale" ? `<button data-act="reuse" data-id="${item.id}" title="Reuse prompt and settings">↺</button>` : ""}<a href="${esc(file.url)}?download=1" title="Download" data-act="noop">↓</a><button data-act="dismiss" data-id="${item.id}" title="Remove from history">×</button></div>`;
+    const meta = `<div class="meta"><b>${esc(modelName(item.model_type))}</b><span>${esc(item.request.prompt || item.prompt)}</span></div><span class="cost">${spent(seconds(item))}</span>`;
+    const acts = `<div class="acts">${file.kind !== "audio" ? `<button data-act="upscale" data-id="${item.id}" data-index="${index}" title="Upscale">⇧</button>` : ""}${!item.request.process ? `<button data-act="reuse" data-id="${item.id}" title="Reuse prompt and settings">↺</button>` : ""}<a href="${esc(file.url)}?download=1" title="Download" data-act="noop">↓</a><button data-act="dismiss" data-id="${item.id}" title="Remove from history">×</button></div>`;
     if (file.kind === "audio") return `<div class="cardm audio">${meta}<audio controls preload="none" src="${esc(file.url)}"></audio>${acts}</div>`;
     return `<div class="cardm" data-act="view" data-id="${item.id}" data-index="${index}" ${file.kind === "video" ? `data-video="${esc(file.url)}"` : ""}><img class="media" src="${esc(file.thumb || file.url)}" loading="lazy" decoding="async" alt="">${file.kind === "video" ? `<i class="play"></i>` : ""}${meta}${acts}</div>`;
   }).join("");
@@ -336,6 +350,7 @@ function renderFeed() {
   $("#active").innerHTML = jobs.map(jobCard).join("");
   const running = S.jobs.filter((job) => job.status === "queued" || job.status === "running").length;
   $("#queueInfo").textContent = running ? `${running} in queue` : "";
+  $("#total").textContent = S.history.length ? `Total ${spent(S.history.reduce((sum, item) => sum + seconds(item), 0))}` : "";
   const key = S.mode + items.map((item) => item.id).join(",");
   if (key === S.historyKey) return;
   S.historyKey = key;
@@ -423,7 +438,7 @@ async function generate() {
     await api("api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
       model_type: model.model_type, prompt: resolveMentions(f.prompt.trim()), mode: S.mode, resolution: f.resolution, duration: isVideo() ? f.duration : null, count: f.count,
       negative_prompt: f.negative || null, steps: f.steps ? +f.steps : null, seed: f.seed === "" ? null : +f.seed,
-      image_start: inputs.start ? f.start?.id : null, image_end: inputs.end ? f.end?.id : null, image_refs: refs.map((r) => r.id), audio_guide: inputs.audio ? f.audio?.id : null, video_source: inputs.source ? f.source?.id : null,
+      image_start: inputs.start ? f.start?.id : null, image_end: inputs.end ? f.end?.id : null, image_refs: refs.map((r) => r.id), audio_guide: inputs.audio ? f.audio?.id : null, video_source: inputs.source ? f.source?.id : null, auto_upscale: S.auto && S.mode !== "audio",
     }) });
     $(".feed").scrollTop = 0;
     const state = await api("api/state"); S.jobs = state.jobs; renderFeed();
@@ -449,6 +464,8 @@ document.addEventListener("click", async (event) => {
   else if (act === "models") openModels();
   else if (act === "advanced") openAdvanced();
   else if (act === "menu") { event.stopPropagation(); showMenu(el.dataset.menu, el); }
+  else if (act === "auto") { S.auto = !S.auto; store.set("auto1080", S.auto); renderControls(); }
+  else if (act === "rate") openRate();
   else if (act === "count") { f.count = Math.max(1, Math.min(4, f.count + +el.dataset.step)); renderControls(); }
   else if (act === "pick") pickFile(el.dataset.slot, el.dataset.accept);
   else if (act === "showall") { S.showAll = !S.showAll; store.set("showAll", S.showAll); ensurePicked(); openModels(); }

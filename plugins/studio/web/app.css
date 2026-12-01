@@ -94,6 +94,7 @@ textarea.prompt::placeholder { color: #6d6d74; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chips > button, .mini { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border-radius: 10px; padding: 8px 11px; font-weight: 600; font-size: 13px; white-space: nowrap; }
 .chips > button:hover { background: var(--card-2); }
+.chips > button.on { color: var(--accent); }
 .chips > button.wide { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: block; }
 .mini button { color: var(--muted); padding: 0 5px; font-size: 15px; }
 .mini button:hover { color: var(--text); }
@@ -123,6 +124,8 @@ textarea.prompt::placeholder { color: #6d6d74; }
 .cardm .acts { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
 .acts button, .acts a { width: 30px; height: 30px; border-radius: 9px; background: rgba(0, 0, 0, .65); display: grid; place-items: center; color: #fff; text-decoration: none; font-size: 14px; }
 .acts button:hover, .acts a:hover { background: rgba(0, 0, 0, .9); }
+.cardm .cost { position: absolute; left: 8px; top: 8px; font-size: 11px; font-weight: 700; background: rgba(0, 0, 0, .65); padding: 3px 7px; border-radius: 7px; pointer-events: none; }
+.cardm.audio .cost { position: static; display: inline-block; margin-top: 8px; }
 .cardm.audio { aspect-ratio: auto; padding: 14px; display: block; cursor: default; }
 .cardm.audio audio { width: 100%; margin-top: 8px; }
 .cardm.audio .meta { position: static; opacity: 1; background: none; padding: 0; }
