@@ -97,20 +97,26 @@ const addTile = (slot, label, accept, required) => `<button class="add ${require
 function slotsHtml() {
   const f = form(), i = inputsOf(), out = [];
   const one = (slot, label, accept, required) => out.push(f[slot] ? tile(f[slot], slot, label) : addTile(slot, label, accept, required));
-  if (i.start) one("start", S.mode === "lipsync" ? "Portrait" : "Start", "image/*");
-  if (i.end) one("end", "End", "image/*");
+  if (i.start) one("start", f.start ? "@Start" : S.mode === "lipsync" ? "Portrait" : "Start", "image/*");
+  if (i.end) one("end", f.end ? "@End" : "End", "image/*");
   if (i.refs) {
     const list = f.refs.slice(0, i.maxRefs);
-    list.forEach((file, n) => out.push(tile(file, `refs:${n}`, i.maxRefs === 1 ? "Reference" : `Image ${n + 1}`)));
+    list.forEach((file, n) => out.push(tile(file, `refs:${n}`, `@Image${n + 1}`)));
     if (list.length < i.maxRefs) out.push(addTile("refs", "Reference", "image/*", i.needsRef && !list.length));
   }
-  if (i.source) one("source", "Extend", "video/*");
-  if (i.audio) one("audio", S.mode === "lipsync" ? "Voice" : "Audio", "audio/*", S.mode === "lipsync");
+  if (i.source) one("source", f.source ? "@Video1" : "Extend", "video/*");
+  if (i.audio) one("audio", f.audio ? "@Audio1" : S.mode === "lipsync" ? "Voice" : "Audio", "audio/*", S.mode === "lipsync");
   if (!out.length) return "";
-  const note = i.needsRef ? "This model needs a reference image." : i.refs && i.maxRefs > 1 && f.refs.length ? "Refer to references as Image 1, Image 2… in the prompt." : "";
+  const note = i.needsRef ? "This model needs a reference image." : mentionables().length ? "Type @ in the prompt to refer to a file." : "";
   return `<div class="slots">${out.join("")}</div>${note ? `<div class="note">${note}</div>` : ""}`;
 }
 function renderControls() {
+  const active = document.activeElement, caret = active?.id === "prompt" ? active.selectionStart : null;
+  drawControls();
+  const el = $("#prompt");
+  if (caret !== null && el) { el.focus(); el.setSelectionRange(caret, caret); }
+}
+function drawControls() {
   $("#main").className = `mode-${S.mode}`;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.mode));
   if (S.mode === "upscale") return renderUpscale();
@@ -136,6 +142,47 @@ function renderControls() {
     <div class="box"><textarea class="prompt" id="prompt" placeholder="${S.mode === "audio" ? "Describe the sound, music or speech" : S.mode === "lipsync" ? "Describe the person and how they speak" : "Describe the video: subject, action, camera, light"}">${esc(f.prompt)}</textarea></div>
     <div class="chips">${ready && isVideo() ? `<button data-act="menu" data-menu="duration">${f.duration}s</button>${size}` : ""}${count}<button data-act="advanced" title="Advanced">⚙</button></div>
     ${generate}`;
+}
+
+/* ---------- @ mentions: attached files are named in the prompt, and written the way the model expects when sent ---------- */
+function mentionables() {
+  const f = form(), i = inputsOf(), out = [];
+  if (i.start && f.start) out.push({ tag: "@Start", file: f.start });
+  if (i.end && f.end) out.push({ tag: "@End", file: f.end });
+  if (i.refs) f.refs.slice(0, i.maxRefs).forEach((file, n) => out.push({ tag: `@Image${n + 1}`, file }));
+  if (i.source && f.source) out.push({ tag: "@Video1", file: f.source });
+  if (i.audio && f.audio) out.push({ tag: "@Audio1", file: f.audio });
+  return out;
+}
+function resolveMentions(text) {
+  const model = current(), f = form(), i = inputsOf(), h3 = /H3/.test(model?.family_label || "");
+  const start = i.start && f.start ? 1 : 0, frames = start + (i.end && f.end ? 1 : 0);  // H3 numbers the start and end frames before the references
+  return text.replace(/@(Start|End|Image|Video|Audio)(\d*)/gi, (all, word, digits) => {
+    const kind = word.toLowerCase(), n = +digits || 1;
+    if (h3) return kind === "start" ? "<Picture 1>" : kind === "end" ? `<Picture ${start + 1}>` : kind === "image" ? `<Picture ${frames + n}>` : kind === "video" ? `<Video ${n}>` : `<Audio ${n}>`;
+    return kind === "start" ? "the start image" : kind === "end" ? "the end image" : `${kind} ${n}`;
+  });
+}
+let mention = null;
+function closeMention() { if (mention) { mention = null; $("#menu").hidden = true; } }
+function mentionMenu() {
+  const el = $("#prompt"), match = el && el.value.slice(0, el.selectionStart).match(/@(\w*)$/);
+  if (!match) return closeMention();
+  const f = form(), i = inputsOf(), items = mentionables().map((entry) => ({ label: entry.tag, hint: entry.file.name.slice(0, 28), tag: entry.tag }));
+  if (i.refs && f.refs.length < i.maxRefs) items.push({ label: "+ Add image", add: "refs", accept: "image/*", tag: `@Image${f.refs.length + 1}` });
+  if (i.source && !f.source) items.push({ label: "+ Add video", add: "source", accept: "video/*", tag: "@Video1" });
+  if (i.audio && !f.audio) items.push({ label: "+ Add audio", add: "audio", accept: "audio/*", tag: "@Audio1" });
+  const list = items.filter((item) => item.label.toLowerCase().includes(match[1].toLowerCase()));
+  if (!list.length) return closeMention();
+  mention = { from: el.selectionStart - match[0].length, list, index: 0 };
+  openMenu(el, list.map((item, n) => ({ ...item, on: n === 0 })), pickMention);
+}
+function pickMention(item) {
+  const el = $("#prompt"), from = mention?.from ?? el.selectionStart; mention = null; $("#menu").hidden = true;
+  el.value = `${el.value.slice(0, from)}${item.tag} ${el.value.slice(el.selectionStart)}`;
+  const caret = from + item.tag.length + 1;
+  el.focus(); el.setSelectionRange(caret, caret); syncPrompt();
+  if (item.add) pickFile(item.add, item.accept);
 }
 
 /* ---------- upscale ---------- */
@@ -374,7 +421,7 @@ async function generate() {
   S.busy = true; renderControls();
   try {
     await api("api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-      model_type: model.model_type, prompt: f.prompt.trim(), mode: S.mode, resolution: f.resolution, duration: isVideo() ? f.duration : null, count: f.count,
+      model_type: model.model_type, prompt: resolveMentions(f.prompt.trim()), mode: S.mode, resolution: f.resolution, duration: isVideo() ? f.duration : null, count: f.count,
       negative_prompt: f.negative || null, steps: f.steps ? +f.steps : null, seed: f.seed === "" ? null : +f.seed,
       image_start: inputs.start ? f.start?.id : null, image_end: inputs.end ? f.end?.id : null, image_refs: refs.map((r) => r.id), audio_guide: inputs.audio ? f.audio?.id : null, video_source: inputs.source ? f.source?.id : null,
     }) });
@@ -392,7 +439,7 @@ function reuse(id) {
 }
 
 document.addEventListener("click", async (event) => {
-  if (!event.target.closest("#menu")) $("#menu").hidden = true;
+  if (!event.target.closest("#menu")) { $("#menu").hidden = true; mention = null; }
   if (event.target.id === "overlay") return closeSheet();
   const el = event.target.closest("[data-act]"); if (!el) return;
   const act = el.dataset.act, f = form();
@@ -419,8 +466,15 @@ document.addEventListener("click", async (event) => {
   else if (act === "reuse") { event.stopPropagation(); reuse(el.dataset.id); }
   else if (act === "view") { const item = S.history.find((entry) => entry.id === el.dataset.id); if (item) openViewer(item, +el.dataset.index); }
 });
+document.addEventListener("input", (event) => { if (event.target.id === "prompt") mentionMenu(); });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { closeSheet(); $("#menu").hidden = true; }
+  if (mention && event.target.id === "prompt" && ["ArrowDown", "ArrowUp", "Enter", "Tab"].includes(event.key)) {
+    event.preventDefault();
+    if (event.key === "Enter" || event.key === "Tab") return pickMention(mention.list[mention.index]);
+    mention.index = (mention.index + (event.key === "ArrowDown" ? 1 : mention.list.length - 1)) % mention.list.length;
+    return [...$("#menu").children].forEach((button, n) => button.classList.toggle("on", n === mention.index));
+  }
+  if (event.key === "Escape") { closeSheet(); $("#menu").hidden = true; mention = null; }
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && event.target.id === "prompt") generate();
 });
 document.addEventListener("mouseover", (event) => {
