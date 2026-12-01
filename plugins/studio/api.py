@@ -4,6 +4,8 @@ from __future__ import annotations
 import io
 import json
 import re
+import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -20,6 +22,29 @@ KINDS = {".mp4": "video", ".mov": "video", ".webm": "video", ".mkv": "video", ".
          ".wav": "audio", ".mp3": "audio", ".flac": "audio", ".ogg": "audio"}
 UPLOAD_TYPES = set(KINDS)
 MODELS_TTL = 20  # seconds the model list (a file scan for availability) is reused
+FIT_ORDER = {"good": 0, "unknown": 1, "slow": 2, "heavy": 3}
+VARIANT = re.compile(r"pruned|distill|turbo|flash|step|nvfp4|nf4|gguf|quanto|lightning|fast|lite|small|sparse|veda|pdd|dwd|hyperflow|vdn|ptd", re.I)
+IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}  # a result or an upload never changes under its id
+THUMB_WIDTH = 512
+
+
+def make_thumbnail(source: Path, target: Path) -> bool:
+    """A small JPEG of an image or of a video's first frame, so a grid of results does not pull the full files."""
+    kind = KINDS.get(source.suffix.lower())
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if kind == "image":
+            from PIL import Image, ImageOps
+            with Image.open(source) as image:
+                image = ImageOps.exif_transpose(image).convert("RGB")
+                image.thumbnail((THUMB_WIDTH, THUMB_WIDTH * 2))
+                image.save(target, "JPEG", quality=82)
+        elif kind == "video":
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.1", "-i", str(source), "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2", "-q:v", "4", str(target)],
+                           check=True, timeout=60, stdin=subprocess.DEVNULL)
+        return target.is_file()
+    except Exception:
+        return False
 
 
 class GenerateRequest(BaseModel):
@@ -96,6 +121,7 @@ class Studio:
         self.host, self.data = host, Path(data_dir)
         self.uploads = self.data / "uploads"
         self.uploads.mkdir(parents=True, exist_ok=True)
+        self.thumbs = self.data / "thumbs"
         self.history_file = self.data / "history.json"
         self.lock = threading.Lock()
         self.jobs: dict[str, dict] = {}
@@ -114,6 +140,8 @@ class Studio:
         stamp, records = self._models
         if refresh or not records or time.time() - stamp > MODELS_TTL:
             records = [self._model_card(record, self.gpu().get("vram_gb")) for record in self.host.models()]
+            # best suited to this GPU first, then the newest family, then a family's full models before its reduced variants, largest first
+            records.sort(key=lambda card: (FIT_ORDER.get(card["fit"], 1), -card["family_order"], card["finetune"], bool(VARIANT.search(card["name"])), -(card["params_b"] or 0), card["name"]))
             self._models = (time.time(), records)
         return records
 
@@ -122,7 +150,7 @@ class Studio:
         availability = record.get("availability") or {}
         params, fit = estimate_fit(record, vram_gb)
         lipsync = any((entry.get("name") if isinstance(entry, dict) else entry) == "lip sync" for entry in record.get("specialities") or [])
-        return {"params_b": params, "fit": fit, "lipsync": lipsync and "video" in (record.get("main_output") or []),"model_type": record["model_type"], "name": record.get("name") or record["model_type"], "family": record.get("family", ""), "family_label": record.get("family_label") or record.get("family", ""),
+        return {"params_b": params, "fit": fit, "lipsync": lipsync and "video" in (record.get("main_output") or []), "family_order": record.get("family_order", 0), "model_type": record["model_type"], "name": record.get("name") or record["model_type"], "family": record.get("family", ""), "family_label": record.get("family_label") or record.get("family", ""),
                 "main_output": record.get("main_output") or [], "outputs": record.get("outputs") or [], "inputs": record.get("inputs") or [], "media_inputs": record.get("media_inputs") or {}, "capabilities": record.get("capabilities") or {},
                 "finetune": bool(record.get("finetune")), "size": record.get("size"), "specialities": record.get("specialities") or [], "accelerated": record.get("accelerated", "none"),
                 "description": record.get("description", ""), "availability": availability.get("status", "missing") if isinstance(availability, dict) else str(availability)}
@@ -135,6 +163,10 @@ class Studio:
         if not path.is_file():
             raise HTTPException(400, f"Unknown upload: {upload_id}")
         return str(path)
+
+    def thumbnail(self, source: str, key: str) -> Path | None:
+        target = self.thumbs / f"{Path(key).name}.jpg"
+        return target if target.is_file() or make_thumbnail(Path(source), target) else None
 
     # jobs
     def settings_for(self, request: GenerateRequest) -> dict:
@@ -239,7 +271,8 @@ class Studio:
     @staticmethod
     def public(job: dict) -> dict:
         record = {key: value for key, value in job.items() if not key.startswith("_")}
-        record["files"] = [{"kind": file["kind"], "name": file["name"], "url": f"api/media/{job['id']}/{index}"} for index, file in enumerate(job.get("files", []))]
+        record["files"] = [{"kind": file["kind"], "name": file["name"], "url": f"api/media/{job['id']}/{index}", "thumb": f"api/thumb/{job['id']}/{index}" if file["kind"] in ("image", "video") else None}
+                           for index, file in enumerate(job.get("files", []))]
         return record
 
     def state(self) -> dict:
@@ -315,22 +348,32 @@ def create_app(host, data_dir: Path) -> FastAPI:
         files = (item or {}).get("files", [])
         if not 0 <= index < len(files) or not Path(files[index]["path"]).is_file():
             raise HTTPException(404)
-        return FileResponse(files[index]["path"], filename=files[index]["name"] if download else None)
+        return FileResponse(files[index]["path"], filename=files[index]["name"] if download else None, headers=IMMUTABLE)
+
+    @app.get("/api/thumb/{item_id}/{index}")
+    def thumb(item_id: str, index: int):
+        files = (studio.find(item_id) or {}).get("files", [])
+        path = studio.thumbnail(files[index]["path"], f"{item_id}_{index}") if 0 <= index < len(files) and Path(files[index]["path"]).is_file() else None
+        if path is None:
+            raise HTTPException(404)
+        return FileResponse(path, headers=IMMUTABLE)
 
     @app.post("/api/upload")
-    async def upload(file: UploadFile = File(...)):
+    def upload(file: UploadFile = File(...)):
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in UPLOAD_TYPES:
             raise HTTPException(400, "Unsupported file type")
         upload_id = f"{uuid.uuid4().hex}{suffix}"
-        (studio.uploads / upload_id).write_bytes(await file.read())
+        with open(studio.uploads / upload_id, "wb") as target:
+            shutil.copyfileobj(file.file, target, 4 * 1024 * 1024)
         return {"id": upload_id, "kind": KINDS[suffix], "name": file.filename, "url": f"api/uploads/{upload_id}"}
 
     @app.get("/api/uploads/{upload_id}")
-    def uploaded(upload_id: str):
+    def uploaded(upload_id: str, thumb: bool = False):
         path = studio.uploads / Path(upload_id).name
         if not path.is_file():
             raise HTTPException(404)
-        return FileResponse(path)
+        small = studio.thumbnail(str(path), f"upload_{path.stem}") if thumb else None
+        return FileResponse(small or path, headers=IMMUTABLE)
 
     return app

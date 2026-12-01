@@ -27,6 +27,7 @@ class WanGPHost:
         for record in records:
             model_def = self.plugin.get_model_def(record["model_type"]) or {}
             record["description"] = str(model_def.get("description", "") or "")
+            record["family_order"] = (self.plugin.families_infos or {}).get(record.get("family"), (0, ""))[0]
         return records
 
     def model(self, model_type: str) -> dict:
@@ -40,10 +41,37 @@ class WanGPHost:
         schema["resolutions"] = [{"label": str(label), "value": str(value)} for label, value in choices]
         schema["defaults"] = {key: defaults[key] for key in ("resolution", "video_length", "num_inference_steps", "negative_prompt", "seed", "batch_size", "prompt") if key in defaults}
         schema["availability"] = session.get_model_availability(model_type)["status"]
+        schema["needs_ref"] = self._reference_mode(model_type, defaults) is None
         return schema
 
+    def _reference_mode(self, model_type: str, defaults: dict) -> str | None:
+        """The video_prompt_type to use when no reference image is given: '' when the model's default already works without one,
+        the default with its reference letters swapped for a reference-free choice, or None when the model cannot run without one
+        (its only other mode needs a control video)."""
+        model_def = self.plugin.get_model_def(model_type) or {}
+        current = str(defaults.get("video_prompt_type", "") or "")
+        if model_def.get("at_least_one_image_ref_needed") or model_def.get("one_image_ref_needed"):
+            return None
+        if "I" not in current:
+            return ""
+        choices = model_def.get("image_ref_choices") or {}
+        free = [str(choice[1] if isinstance(choice, (list, tuple)) else choice or "") for choice in choices.get("choices", [])]
+        free = [value for value in free if "I" not in value]
+        if not free:
+            return None
+        letters = choices.get("letters_filter", "KFI")
+        mode = "".join(letter for letter in current if letter not in letters) + free[0]
+        return None if "V" in mode else mode or " "  # V: a control video, which this page cannot supply
+
     def start(self, settings: dict, callbacks):
-        return self._session().submit_task(settings, callbacks=callbacks)
+        session = self._session()
+        if not settings.get("image_refs") and "video_prompt_type" not in settings:
+            mode = self._reference_mode(settings["model_type"], session.get_default_settings(settings["model_type"]))
+            if mode is None:
+                raise ValueError("This model needs a reference image.")
+            if mode:
+                settings["video_prompt_type"] = mode.strip()
+        return session.submit_task(settings, callbacks=callbacks)
 
     def start_upscale(self, path: str, process: str, multiplier, callbacks):
         from postprocessing import spatial_upsamplers
@@ -84,7 +112,7 @@ class StudioPlugin(WAN2GPPlugin):
         self.description = "A creator-style front end for WanGP: pick a model, write a prompt, generate."
 
     def setup_ui(self):
-        for name in ("server_config", "args", "get_model_def", "get_resolution_choices"):
+        for name in ("server_config", "args", "get_model_def", "get_resolution_choices", "families_infos"):
             self.request_global(name)
         self.add_tab(tab_id="studio", label="Studio", component_constructor=self.create_ui)
         self.register_web_app(WEB_PATH, self.create_web_app)

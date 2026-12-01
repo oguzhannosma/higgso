@@ -34,16 +34,24 @@ if not os.path.isdir("/content/higgso"):
 """
 
 LAUNCH = '''#@title 2. Start WanGP + Studio + MCP
-import os, re, secrets, subprocess, threading
+import json, os, re, secrets, subprocess, threading
 PROTECT_WITH_PASSWORD = True  #@param {type:"boolean"}
+MODELS_ON_DRIVE = False  #@param {type:"boolean"}
 EXTRA_ARGS = "--attention sdpa"  #@param {type:"string"}
 %cd /content/higgso
 if not os.path.isfile("/content/cloudflared"):
     !wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /content/cloudflared && chmod +x /content/cloudflared
 !pkill -f "[w]gp.py"; pkill -f "[c]loudflared tunnel"
+if MODELS_ON_DRIVE:  # models are downloaded to Drive once and read from there in later sessions (needs free Drive space; the first read of a model is slower)
+    from google.colab import drive
+    drive.mount("/content/drive")
+    os.makedirs("/content/drive/MyDrive/wangp_models", exist_ok=True)
+    config = json.load(open("wgp_config.json")) if os.path.isfile("wgp_config.json") else {}
+    config["checkpoints_paths"] = ["/content/drive/MyDrive/wangp_models", "ckpts", "."]
+    json.dump(config, open("wgp_config.json", "w"), indent=4)
 
 def tunnel(port):
-    process = subprocess.Popen(["/content/cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    process = subprocess.Popen(["/content/cloudflared", "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://localhost:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for line in process.stdout:
         match = re.search(r"https://[-a-z0-9]+\\.trycloudflare\\.com", line)
         if match:
