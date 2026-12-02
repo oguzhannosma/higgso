@@ -423,6 +423,7 @@ def create_app(host, data_dir: Path) -> FastAPI:
 
     @app.get("/api/models/{model_type}")
     async def model(model_type: str):
+        studio.touch()
         try:
             return await run_in_threadpool(host.model, model_type)
         except (KeyError, ValueError):
@@ -430,8 +431,7 @@ def create_app(host, data_dir: Path) -> FastAPI:
 
     @app.get("/api/state")
     def state():
-        studio.touch()
-        return studio.state()
+        return studio.state()  # the open page polls this: it is not activity, or a forgotten tab would keep the runtime alive
 
     @app.post("/api/generate")
     async def generate(request: GenerateRequest):
@@ -475,6 +475,7 @@ def create_app(host, data_dir: Path) -> FastAPI:
         if suffix not in UPLOAD_TYPES:
             raise HTTPException(400, "Unsupported file type")
         upload_id = f"{uuid.uuid4().hex}{suffix}"
+        studio.touch()
         with open(studio.uploads / upload_id, "wb") as target:
             shutil.copyfileobj(file.file, target, 4 * 1024 * 1024)
         return {"id": upload_id, "kind": KINDS[suffix], "name": file.filename, "url": f"api/uploads/{upload_id}"}

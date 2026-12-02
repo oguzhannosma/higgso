@@ -38,9 +38,9 @@ import json, os, re, secrets, subprocess, threading
 PROTECT_WITH_PASSWORD = True  #@param {type:"boolean"}
 MODELS_ON_DRIVE = False  #@param {type:"boolean"}
 CU_PER_HOUR = 0  #@param {type:"number"}
+# ^ compute units this runtime uses per hour (Colab: Resources panel), so Studio can show what each result cost; 0 hides it
 IDLE_STOP_MIN = 15  #@param {type:"number"}
 # ^ end the runtime by itself after this many minutes with nothing generating, so a forgotten tab does not burn compute units; 0 keeps it running
-# ^ compute units this runtime uses per hour (Colab: Resources panel), so Studio can show what each result cost; 0 hides it
 EXTRA_ARGS = "--attention sdpa"  #@param {type:"string"}
 %cd /content/higgso
 if not os.path.isfile("/content/cloudflared"):
