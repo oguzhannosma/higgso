@@ -38,6 +38,8 @@ import json, os, re, secrets, subprocess, threading
 PROTECT_WITH_PASSWORD = True  #@param {type:"boolean"}
 MODELS_ON_DRIVE = False  #@param {type:"boolean"}
 CU_PER_HOUR = 0  #@param {type:"number"}
+IDLE_STOP_MIN = 15  #@param {type:"number"}
+# ^ end the runtime by itself after this many minutes with nothing generating, so a forgotten tab does not burn compute units; 0 keeps it running
 # ^ compute units this runtime uses per hour (Colab: Resources panel), so Studio can show what each result cost; 0 hides it
 EXTRA_ARGS = "--attention sdpa"  #@param {type:"string"}
 %cd /content/higgso
@@ -62,7 +64,7 @@ def tunnel(port):
     raise RuntimeError(f"No tunnel for port {port}")
 
 ui, mcp = tunnel(7860), tunnel(8000)
-os.environ.update(MPLBACKEND="Agg", PYTHONUNBUFFERED="1", GRADIO_ANALYTICS_ENABLED="False", TOKENIZERS_PARALLELISM="false", STUDIO_MCP_URL=f"{mcp}/mcp", STUDIO_CU_PER_HOUR=str(CU_PER_HOUR))
+os.environ.update(MPLBACKEND="Agg", PYTHONUNBUFFERED="1", GRADIO_ANALYTICS_ENABLED="False", TOKENIZERS_PARALLELISM="false", STUDIO_MCP_URL=f"{mcp}/mcp", STUDIO_CU_PER_HOUR=str(CU_PER_HOUR), STUDIO_IDLE_STOP_MIN=str(IDLE_STOP_MIN))
 print("=" * 70)
 print("Studio      :", f"{ui}/studio/")
 print("Classic UI  :", ui)
@@ -73,6 +75,10 @@ if PROTECT_WITH_PASSWORD:
     os.environ["WANGP_AUTH_PASSWORD"] = os.environ["WANGP_MCP_AUTH_PASSWORD"] = password = secrets.token_urlsafe(12)
     command += ["--auth", "--mcp-auth", "--mcp-auth-url", mcp]
     print("Password    :", password, "(web login and MCP approval, no username)")
+import base64
+code = base64.urlsafe_b64encode(json.dumps({"url": ui, "password": os.environ.get("WANGP_AUTH_PASSWORD", "")}).encode()).decode()
+print("soidutes    :", "SOIDUTES-COLAB:" + code)
+print("              ^ paste this line into soidutes > Settings > Colab GPU")
 print("=" * 70)
 !{" ".join(command)} {EXTRA_ARGS}
 '''

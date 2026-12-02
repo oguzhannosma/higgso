@@ -156,9 +156,23 @@ class _Callbacks:
             self.job["preview_rev"] += 1
 
 
+def stop_runtime() -> bool:
+    """End this Colab runtime, so it stops using compute units. False when not running on Colab."""
+    try:
+        from google.colab import runtime  # type: ignore
+    except Exception:
+        return False
+    threading.Timer(2.0, runtime.unassign).start()  # let the HTTP answer go out first
+    return True
+
+
 class Studio:
     def __init__(self, host, data_dir: Path):
         self.host, self.data = host, Path(data_dir)
+        self.last_activity = time.time()
+        idle = float(os.environ.get("STUDIO_IDLE_STOP_MIN") or 0)
+        if idle > 0:
+            threading.Thread(target=self._idle_watch, args=(idle * 60,), name="studio-idle-stop", daemon=True).start()
         self.uploads = self.data / "uploads"
         self.uploads.mkdir(parents=True, exist_ok=True)
         self.thumbs = self.data / "thumbs"
@@ -169,6 +183,22 @@ class Studio:
         self.history: list[dict] = json.loads(self.history_file.read_text(encoding="utf-8")) if self.history_file.is_file() else []
         self._models: tuple[float, list[dict]] = (0.0, [])
         self._gpu: dict | None = None
+
+    def busy(self) -> bool:
+        with self.lock:
+            return any(job["status"] in ("queued", "running") for job in self.jobs.values())
+
+    def touch(self) -> None:
+        self.last_activity = time.time()
+
+    def _idle_watch(self, idle_sec: float) -> None:
+        """Stop the runtime once nothing has run or been asked for during idle_sec: an idle GPU still costs compute units."""
+        while True:
+            time.sleep(30)
+            if self.busy():
+                self.touch()
+            elif time.time() - self.last_activity > idle_sec and stop_runtime():
+                return
 
     def gpu(self) -> dict:
         if self._gpu is None:
@@ -233,6 +263,7 @@ class Studio:
         return self._launch(job, lambda callbacks: self.host.start(settings, callbacks))
 
     def _launch(self, job: dict, start, after=None) -> dict:
+        self.touch()
         with self.lock:
             self.jobs[job["id"]] = job
         threading.Thread(target=self._run, args=(job, start, after), name=f"studio-job-{job['id']}", daemon=True).start()
@@ -294,6 +325,7 @@ class Studio:
             with self.lock:
                 job.update(status="error", error=f"{type(error).__name__}: {error}", finished=time.time())
         finally:
+            self.touch()
             self.handles.pop(job["id"], None)
             job.pop("_preview", None)
             if job["status"] == "done":
@@ -364,7 +396,18 @@ def create_app(host, data_dir: Path) -> FastAPI:
 
     @app.get("/api/info")
     async def info():
-        return {**host.info(), "gpu": await run_in_threadpool(studio.gpu), "cu_per_hour": float(os.environ.get("STUDIO_CU_PER_HOUR") or 0)}
+        return {**host.info(), "gpu": await run_in_threadpool(studio.gpu), "cu_per_hour": float(os.environ.get("STUDIO_CU_PER_HOUR") or 0),
+                "busy": studio.busy(), "idle_sec": round(time.time() - studio.last_activity), "idle_stop_min": float(os.environ.get("STUDIO_IDLE_STOP_MIN") or 0),
+                "colab": bool(os.environ.get("COLAB_RELEASE_TAG") or os.path.isdir("/content"))}
+
+    @app.post("/api/runtime/stop")
+    async def runtime_stop(force: bool = False):
+        """End the Colab runtime (its GPU stops costing compute units). Refused while a job runs unless force."""
+        if studio.busy() and not force:
+            raise HTTPException(409, "A job is still running; cancel it or pass force=true.")
+        if not stop_runtime():
+            raise HTTPException(400, "Not running on Colab: stop the server by hand.")
+        return {"stopping": True}
 
     @app.get("/api/upscalers")
     async def upscalers(media: str = "video"):
@@ -387,6 +430,7 @@ def create_app(host, data_dir: Path) -> FastAPI:
 
     @app.get("/api/state")
     def state():
+        studio.touch()
         return studio.state()
 
     @app.post("/api/generate")
