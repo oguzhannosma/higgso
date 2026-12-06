@@ -13,6 +13,8 @@ import torch
 import triton
 import triton.language as tl
 
+from shared.kernels.fp8_block_triton import _e4m3_bits_to_f32
+
 _E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0)
 TILE = 1024
 
@@ -41,19 +43,26 @@ def _e2m1_decode(c):
 
 
 @triton.jit(do_not_specialize=("STRIDE",))
-def _nvfp4_columns_kernel(PTR, Experts, Out, STRIDE, MATRIX: tl.constexpr, HALF_N: tl.constexpr, K: tl.constexpr):
+def _nvfp4_columns_kernel(PTR, Experts, Out, STRIDE, MATRIX: tl.constexpr, HALF_N: tl.constexpr, K: tl.constexpr, NATIVE: tl.constexpr):
     # pointer table columns: codes of the 3 matrices, then their block scales, then their scales
     row = PTR + tl.load(Experts + tl.program_id(0)).to(tl.int64) * STRIDE
     q_ptr = tl.load(row + MATRIX).to(tl.pointer_type(tl.uint8))
-    bs_ptr = tl.load(row + 3 + MATRIX).to(tl.pointer_type(tl.float8e4nv))
+    if NATIVE:
+        bs_ptr = tl.load(row + 3 + MATRIX).to(tl.pointer_type(tl.float8e4nv))
+    else:  # before sm89 Triton has no E4M3 conversion: the block scales are read as bytes
+        bs_ptr = tl.load(row + 3 + MATRIX).to(tl.pointer_type(tl.uint8))
     scale = tl.load(tl.load(row + 6 + MATRIX).to(tl.pointer_type(tl.float32)))
     offs = tl.program_id(1).to(tl.int64) * 1024 + tl.arange(0, 1024)
     mask = offs < K * HALF_N
     b = tl.load(q_ptr + offs, mask=mask, other=0).to(tl.int32)
     j = offs % HALF_N
     bs_offs = (offs // HALF_N // 16) * (2 * HALF_N) + 2 * j
-    s_hi = tl.load(bs_ptr + bs_offs, mask=mask, other=0.0).to(tl.float32)
-    s_lo = tl.load(bs_ptr + bs_offs + 1, mask=mask, other=0.0).to(tl.float32)
+    if NATIVE:
+        s_hi = tl.load(bs_ptr + bs_offs, mask=mask, other=0.0).to(tl.float32)
+        s_lo = tl.load(bs_ptr + bs_offs + 1, mask=mask, other=0.0).to(tl.float32)
+    else:
+        s_hi = _e4m3_bits_to_f32(tl.load(bs_ptr + bs_offs, mask=mask, other=0))
+        s_lo = _e4m3_bits_to_f32(tl.load(bs_ptr + bs_offs + 1, mask=mask, other=0))
     out = Out + tl.program_id(0).to(tl.int64) * (K * 2 * HALF_N)
     tl.store(out + 2 * offs, (_e2m1_decode(b >> 4) * (s_hi * scale)).to(tl.bfloat16), mask=mask)
     tl.store(out + 2 * offs + 1, (_e2m1_decode(b & 15) * (s_lo * scale)).to(tl.bfloat16), mask=mask)
@@ -62,10 +71,11 @@ def _nvfp4_columns_kernel(PTR, Experts, Out, STRIDE, MATRIX: tl.constexpr, HALF_
 def nvfp4_columns(pointers, experts, hidden, intermediate):
     """(gate, up, down) BF16 of the experts (int64 [n] on the device) of an NVFP4 columns bank."""
     n, device = experts.numel(), pointers.device
+    native = torch.cuda.get_device_capability(device) >= (8, 9)
     outputs = []
     for matrix, (k, cols) in enumerate(((hidden, intermediate), (hidden, intermediate), (intermediate, hidden))):
         out = torch.empty((n, k, cols), dtype=torch.bfloat16, device=device)
-        _nvfp4_columns_kernel[(n, triton.cdiv(k * cols // 2, TILE))](pointers, experts, out, pointers.shape[1], MATRIX=matrix, HALF_N=cols // 2, K=k)
+        _nvfp4_columns_kernel[(n, triton.cdiv(k * cols // 2, TILE))](pointers, experts, out, pointers.shape[1], MATRIX=matrix, HALF_N=cols // 2, K=k, NATIVE=native)
         outputs.append(out)
     return outputs
 
