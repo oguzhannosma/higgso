@@ -122,8 +122,10 @@ class MCPAuthorization:
         else:
             browser = secrets.token_urlsafe(32)
             pending["browser"] = browser
+        target = urlsplit(str(params.redirect_uri))
+        redirect_origin = f"{target.scheme}://{target.netloc}" if re.fullmatch(r"[A-Za-z0-9.:\[\]-]+", target.netloc) else None
         description = f"{client.client_name or client.client_id} requests access to WanGP tools and media, including generation and the filesystem permissions enabled on this server. Approval returns to {params.redirect_uri}. Enter the separate MCP passphrase only if you initiated this connection."
-        response = login_page("Authorize MCP Access", description, "/oauth/approve?request=" + pending_id, {"csrf": pending["csrf"]}, error=error, status=status, retry=retry, button="Authorize Client")
+        response = login_page("Authorize MCP Access", description, "/oauth/approve?request=" + pending_id, {"csrf": pending["csrf"]}, error=error, status=status, retry=retry, button="Authorize Client", redirect_origin=redirect_origin)
         response.set_cookie(browser_cookie, browser, secure=request.url.scheme == "https", httponly=True, samesite="lax", path="/oauth/approve", max_age=600)
         return response
 
